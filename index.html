@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Smart Study Planner</title>
+<style>
+body { margin:0; font-family:'Segoe UI', sans-serif; background:#fff; color:#222; text-align:center; }
+h1 { margin:20px; font-size:28px; }
+input, button { padding:10px; margin:5px; border-radius:8px; border:1px solid #ccc; font-size:16px; }
+button {
+  font-weight:bold; border:none; cursor:pointer;
+  background: linear-gradient(145deg,#4facfe,#00f2fe);
+  color:#fff; box-shadow:0 5px 15px rgba(0,162,255,0.3);
+  transition: transform 0.2s, box-shadow 0.2s;
+}
+button:hover { transform:translateY(-3px); box-shadow:0 8px 20px rgba(0,162,255,0.5);}
+#setup div { margin:10px 0; text-align:left; max-width:400px; margin-left:auto; margin-right:auto; }
+#planner, #calendar { max-width:600px; margin:20px auto; text-align:left; }
+.subject-card { background:#f9f9f9; border-radius:12px; padding:15px; margin-bottom:15px; box-shadow:0 5px 15px rgba(0,0,0,0.05);}
+.chapter-item { display:flex; align-items:center; margin:6px 0; }
+.chapter-item input[type="checkbox"] { width:22px; height:22px; margin-right:10px; accent-color:#4caf50; cursor:pointer; transition: transform 0.2s; }
+.chapter-item input[type="checkbox"]:checked { transform:scale(1.2); }
+.progress-container { background:#eee; width:90%; height:22px; border-radius:12px; margin:20px auto; overflow:hidden; }
+.progress-bar { height:100%; width:0%; background:linear-gradient(90deg,#4facfe,#00f2fe); border-radius:12px; transition: width 0.5s ease; box-shadow:0 0 10px rgba(0,162,255,0.7);}
+#congrats { font-size:22px; color:#4caf50; margin:20px 0; display:none; text-align:center; }
+#chaptersLeft { margin:10px auto; font-size:18px; }
+#calendar { display:grid; grid-template-columns:repeat(7,1fr); gap:8px; margin-top:20px; }
+.calendar-day { padding:12px; border-radius:8px; background:#f1f1f1; cursor:pointer; transition:0.2s; text-align:center; font-weight:bold; }
+.calendar-day:hover { transform:translateY(-2px); box-shadow:0 4px 8px rgba(0,0,0,0.1); }
+.completed-day { background:#4caf50; color:#fff; }
+</style>
+</head>
+<body>
+
+<h1>Smart Study Planner</h1>
+<div id="setup">
+  <div>
+    <label>Your Name:</label><br><input type="text" id="userName" placeholder="John Doe"><br>
+    <label>Total Days:</label><br><input type="number" id="totalDays" min="1" placeholder="30"><br>
+    <label>Number of Subjects (max 10):</label><br><input type="number" id="subjectCount" min="1" max="10" placeholder="3"><br>
+    <div id="subjectInputs"></div>
+    <label>Class/Standard:</label><br><input type="text" id="userClass" placeholder="10th"><br>
+    <button onclick="setupPlanner()">Generate Planner</button>
+  </div>
+</div>
+
+<div id="planner"></div>
+<div id="chaptersLeft"></div>
+<div id="congrats">🎉 Congrats! You finished today's subjects! 🎉</div>
+<div class="progress-container"><div class="progress-bar" id="progressBar"></div></div>
+<div id="calendar"></div>
+<canvas id="confettiCanvas" style="position:fixed;pointer-events:none;top:0;left:0;width:100%;height:100%;z-index:9999;"></canvas>
+
+<script>
+let plannerData = JSON.parse(localStorage.getItem("smartPlanner")) || {day:1,daysLeft:0,subjects:[],completed:{},totalChapters:0,userName:"",userClass:""};
+
+// Add subject input boxes dynamically
+document.getElementById("subjectCount").addEventListener("input", ()=>{
+  let count=parseInt(document.getElementById("subjectCount").value);
+  if(!count || count<1 || count>10) return;
+  let container=document.getElementById("subjectInputs");
+  container.innerHTML="";
+  for(let i=1;i<=count;i++){
+    container.innerHTML+=`<label>Subject ${i} Name:</label><br><input type="text" class="subjectName" placeholder="Math"><br>
+    <label>Chapters:</label><br><input type="number" class="subjectChapters" min="1" placeholder="10"><br><br>`;
+  }
+});
+
+function setupPlanner(){
+  let name=document.getElementById("userName").value.trim();
+  let days=parseInt(document.getElementById("totalDays").value);
+  let subjects=Array.from(document.getElementsByClassName("subjectName")).map(x=>x.value.trim());
+  let chapters=Array.from(document.getElementsByClassName("subjectChapters")).map(x=>parseInt(x.value));
+  let userClass=document.getElementById("userClass").value.trim();
+
+  if(!name || !days || days<1 || subjects.includes("") || chapters.includes(NaN) || chapters.includes(0) || !userClass){
+    alert("Please fill all fields correctly."); return;
+  }
+
+  plannerData.userName=name;
+  plannerData.daysLeft=days;
+  plannerData.day=1;
+  plannerData.userClass=userClass;
+  plannerData.subjects=subjects.map((s,i)=>({name:s,totalChapters:chapters[i]}));
+  plannerData.completed={};
+  plannerData.totalChapters=chapters.reduce((a,b)=>a+b,0);
+  localStorage.setItem("smartPlanner", JSON.stringify(plannerData));
+
+  document.getElementById("setup").style.display="none";
+  generateDay();
+}
+
+function generateDay(){
+  let plannerDiv=document.getElementById("planner");
+  plannerDiv.innerHTML=`<h2>Hello ${plannerData.userName} (Class ${plannerData.userClass}) - Day ${plannerData.day} of ${plannerData.daysLeft}</h2>`;
+  document.getElementById("congrats").style.display="none";
+
+  plannerData.subjects.forEach(subj=>{
+    let card=document.createElement("div");
+    card.className="subject-card";
+    card.innerHTML=`<h3>${subj.name}</h3>`;
+    let remainingChapters=subj.totalChapters - Object.keys(plannerData.completed).filter(k=>k.startsWith(subj.name+"_")).length;
+    let chaptersToday=Math.ceil(remainingChapters / (plannerData.daysLeft));
+    let start=(plannerData.day-1)*chaptersToday + 1;
+    for(let c=start;c<start+chaptersToday && c<=subj.totalChapters;c++){
+      let chapterDiv=document.createElement("div");
+      chapterDiv.className="chapter-item";
+      let checkbox=document.createElement("input");
+      checkbox.type="checkbox";
+      checkbox.id=subj.name+"_"+c;
+      checkbox.checked = plannerData.completed[checkbox.id] || false;
+      checkbox.addEventListener("change", ()=>{
+        if(checkbox.checked) plannerData.completed[checkbox.id]=true;
+        else delete plannerData.completed[checkbox.id];
+        localStorage.setItem("smartPlanner", JSON.stringify(plannerData));
+        updateProgress();
+        updateChaptersLeft();
+        checkDayComplete();
+      });
+      let label=document.createElement("label");
+      label.htmlFor=checkbox.id;
+      label.innerText="Chapter "+c;
+      chapterDiv.appendChild(checkbox);
+      chapterDiv.appendChild(label);
+      card.appendChild(chapterDiv);
+    }
+    plannerDiv.appendChild(card);
+  });
+  updateProgress();
+  updateChaptersLeft();
+  renderCalendar();
+}
+
+function updateProgress(){
+  let done=Object.keys(plannerData.completed).length;
+  let total=plannerData.totalChapters;
+  document.getElementById("progressBar").style.width=(done/total*100)+"%";
+}
+
+function updateChaptersLeft(){
+  let done=Object.keys(plannerData.completed).length;
+  let left=plannerData.totalChapters - done;
+  document.getElementById("chaptersLeft").innerText=`Chapters Finished: ${done} | Chapters Left: ${left}`;
+}
+
+function checkDayComplete(){
+  let allDone=true;
+  plannerData.subjects.forEach(subj=>{
+    let remainingChapters=subj.totalChapters - Object.keys(plannerData.completed).filter(k=>k.startsWith(subj.name+"_")).length;
+    let chaptersToday=Math.ceil(remainingChapters / (plannerData.daysLeft));
+    let start=(plannerData.day-1)*chaptersToday + 1;
+    for(let c=start;c<start+chaptersToday && c<=subj.totalChapters;c++){
+      if(!plannerData.completed[subj.name+"_"+c]) allDone=false;
+    }
+  });
+  if(allDone){
+    showCongratsPopup();
+    plannerData.day++;
+    plannerData.daysLeft=Math.max(plannerData.daysLeft-1,1);
+    localStorage.setItem("smartPlanner", JSON.stringify(plannerData));
+    setTimeout(generateDay,2000);
+  }
+}
+
+function renderCalendar(){
+  let cal=document.getElementById("calendar");
+  cal.innerHTML="";
+  for(let d=1;d<=plannerData.daysLeft;d++){
+    let dayBox=document.createElement("div");
+    dayBox.className="calendar-day";
+    dayBox.innerText="Day "+d;
+    if(d<plannerData.day) dayBox.classList.add("completed-day");
+    dayBox.addEventListener("click", ()=>{
+      plannerData.day=d;
+      generateDay();
+    });
+    cal.appendChild(dayBox);
+  }
+}
+
+function showCongratsPopup(){
+  document.getElementById("congrats").style.display="block";
+  let canvas=document.getElementById("confettiCanvas");
+  let ctx=canvas.getContext("2d");
+  canvas.width=window.innerWidth;
+  canvas.height=window.innerHeight;
+  let pieces=[];
+  for(let i=0;i<150;i++){
+    pieces.push({x:Math.random()*canvas.width,y:Math.random()*canvas.height,dx:(Math.random()-0.5)*5,dy:Math.random()*-5-2,r:Math.random()*6+4,color:`hsl(${Math.random()*360},100%,50%)`});
+  }
+  let interval=setInterval(()=>{
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    pieces.forEach(p=>{
+      p.x+=p.dx; p.y+=p.dy+0.5; p.dy+=0.1;
+      ctx.fillStyle=p.color;
+      ctx.beginPath();
+      ctx.arc(p.x,p.y,p.r,0,Math.PI*2);
+      ctx.fill();
+      if(p.y>canvas.height) p.y=0;
+    });
+  },16);
+  setTimeout(()=>{ clearInterval(interval); ctx.clearRect(0,0,canvas.width,canvas.height); },3000);
+}
+
+if(plannerData.subjects.length>0) generateDay();
+</script>
+
+</body>
+</html>
